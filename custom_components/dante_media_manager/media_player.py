@@ -1,4 +1,6 @@
 import logging
+import asyncio
+from homeassistant.helpers.storage import Store
 from datetime import timedelta
 import aiohttp
 from homeassistant.components.media_player import MediaPlayerEntity, MediaPlayerEntityFeature, MediaPlayerState
@@ -22,8 +24,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for name,d in remembered.items():
                 if name not in fresh and not any(identity(x)==identity(d) for x in fresh.values()):
                     fresh[name] = {**d,'online':False}
+            changed = fresh != remembered
             remembered.clear()
             remembered.update(fresh)
+            if changed:
+                store.async_delay_save(lambda: dict(remembered), 10)
             return fresh
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise UpdateFailed(str(err)) from err
@@ -31,7 +36,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     known = set()
     groups = entry.options.get('groups',{})
     profiles = entry.options.get('profiles',{})
-    remembered = {}
+    store = Store(hass, 1, 'dante_media_manager.'+entry.entry_id)
+    remembered = await store.async_load() or {}
     registry = dr.async_get(hass)
     entities = er.async_get(hass)
     def discover():
@@ -50,6 +56,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     entities.async_update_entity(old_id,new_unique_id=unique)
                 known.add(key)
                 configured = groups.get(key)
+                desired = {unique+'_group_'+g['id'] for g in configured} if configured else {unique}
+                for entity in er.async_entries_for_config_entry(entities,entry.entry_id):
+                    if entity.domain == 'media_player' and entity.platform == 'dante_media_manager' and (entity.unique_id == unique or entity.unique_id.startswith(unique+'_group_')) and entity.unique_id not in desired:
+                        entities.async_remove(entity.entity_id)
                 if configured:
                     for group in configured:
                         new.append(DantePlayer(coordinator,entry.entry_id,key,api,d,group,profiles))
@@ -137,6 +147,14 @@ class DantePlayer(CoordinatorEntity, MediaPlayerEntity):
                     if isinstance(result,dict) and (result.get("ok") is False or result.get("success") is False or result.get("error")):
                         raise ValueError(str(result))
                     completed.append(i)
+                for attempt in range(5):
+                    fresh = await self._api.devices()
+                    actual = routes(fresh.get(receiver_name,{}))
+                    if receiver_name in fresh and all(actual.get(i)==target for i,target in mapping.items()):
+                        break
+                    await asyncio.sleep(1)
+                else:
+                    raise ValueError('Routing verification failed; check NetAudio')
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 raise HomeAssistantError(f"Routing failed; completed RX channels: {completed}: {err}") from err
             finally:
