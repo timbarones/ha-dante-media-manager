@@ -1,7 +1,7 @@
 {
   "domain": "dante_media_manager",
   "name": "Dante Media Manager",
-  "version": "2.0.4-beta.4",
+  "version": "2.0.4-beta.4.1",
   "config_flow": true,
   "documentation": "https://github.com/timbarones/ha-dante-media-manager",
   "issue_tracker": "https://github.com/timbarones/ha-dante-media-manager/issues",
