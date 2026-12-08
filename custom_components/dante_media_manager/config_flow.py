@@ -51,6 +51,8 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
         self.profiles = dict(self.settings.get("profiles",{}))
         if user_input:
             self.action = user_input["action"]
+            if self.action == "metering":
+                return await self.async_step_metering()
             if self.action == "manage_groups":
                 return await self.async_step_manage_receiver()
             if self.action == "edit_profile":
@@ -60,7 +62,7 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
             if self.action == "delete_profile":
                 return await self.async_step_delete_profile()
             return await self.async_step_receiver()
-        return self.async_show_form(step_id="init",data_schema=vol.Schema({vol.Required("action"):SelectSelector(SelectSelectorConfig(options=[{"value":"manage_groups","label":"Manage existing receiver groups"},{"value":"groups","label":"Configure receiver layout (replace groups)"},{"value":"edit_profile","label":"Edit source profile"},{"value":"profile","label":"Add or replace source profile"},{"value":"delete_profile","label":"Delete source profile"}]))}))
+        return self.async_show_form(step_id="init",data_schema=vol.Schema({vol.Required("action"):SelectSelector(SelectSelectorConfig(options=[{"value":"metering","label":"Configure audio metering"},{"value":"manage_groups","label":"Manage existing receiver groups"},{"value":"groups","label":"Configure receiver layout (replace groups)"},{"value":"edit_profile","label":"Edit source profile"},{"value":"profile","label":"Add or replace source profile"},{"value":"delete_profile","label":"Delete source profile"}]))}))
 
     async def async_step_receiver(self,user_input=None):
         from .identity import identity
@@ -192,6 +194,21 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
             self.old_profile = user_input["name"]
             return await self.async_step_profile()
         return self.async_show_form(step_id="edit_profile",data_schema=vol.Schema({vol.Required("name"):vol.In(list(self.profiles))}))
+
+    async def async_step_metering(self,user_input=None):
+        from .identity import identity
+        from .api import channels
+        current=self.settings.get("metering",{})
+        choices=[{"value":identity(d),"label":d["name"]} for d in self.devices.values() if channels(d,"receivers") or channels(d,"transmitters")]
+        known={c["value"] for c in choices}
+        if user_input is not None:
+            self.settings["metering"]=user_input
+            return self.save()
+        return self.async_show_form(step_id="metering",data_schema=vol.Schema({
+            vol.Required("devices",default=[k for k in current.get("devices",[]) if k in known]):SelectSelector(SelectSelectorConfig(options=choices,multiple=True)),
+            vol.Required("threshold",default=current.get("threshold",-50)):vol.All(vol.Coerce(float),vol.Range(min=-100,max=0)),
+            vol.Required("delay",default=current.get("delay",3)):vol.All(vol.Coerce(float),vol.Range(min=0,max=60)),
+        }))
 
     def save(self):
         return self.async_create_entry(title="",data={**self.settings,"groups":self.groups,"profiles":self.profiles})
