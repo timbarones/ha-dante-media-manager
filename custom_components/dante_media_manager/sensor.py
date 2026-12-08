@@ -10,9 +10,24 @@ def nested(d, key, field):
 def count(d,direction):
     return len(channels(d,direction)) if isinstance(d.get("channels"),dict) and direction in d["channels"] else None
 
+def interface_mac(d):
+    direct = mac_address(d)
+    if direct:
+        return direct
+    interfaces = d.get("interfaces")
+    if isinstance(interfaces,list):
+        for interface in interfaces:
+            if isinstance(interface,dict) and interface.get("ipv4")==d.get("ipv4"):
+                value = mac_address(interface)
+                if value:
+                    return value
+        if len(interfaces)==1 and isinstance(interfaces[0],dict):
+            return mac_address(interfaces[0])
+    return None
+
 FIELDS = [
     ("ip","IP address",lambda d:d.get("ipv4"),None),
-    ("mac","MAC address",lambda d:mac_address(d),None),
+    ("mac","MAC address",interface_mac,None),
     ("firmware","Manufacturer firmware",lambda d:d.get("manufacturer_firmware_version") or nested(d,"manufacturer_versions_record","manufacturer_firmware_version"),None),
     ("platform","Dante software version",lambda d:nested(d,"platform_versions_record","platform_software_version"),None),
     ("clock","Clock status",lambda d:nested(d,"clock_status","clock_state"),None),
