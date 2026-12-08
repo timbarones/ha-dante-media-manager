@@ -1,4 +1,7 @@
 import aiohttp
+from uuid import uuid4
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 import voluptuous as vol
 from urllib.parse import urlsplit
 from homeassistant import config_entries
@@ -37,6 +40,10 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
         try:
             api = NetAudio(async_get_clientsession(self.hass),self.config_entry.data["url"],self.config_entry.data.get("verify_ssl",True))
             self.devices = await api.devices()
+            cached = await Store(self.hass,1,'dante_media_manager.'+self.config_entry.entry_id).async_load() or {}
+            for name,d in cached.items():
+                if name not in self.devices and not any(identity(x)==identity(d) for x in self.devices.values()):
+                    self.devices[name] = {**d,'online':False}
         except (aiohttp.ClientError, TimeoutError, ValueError):
             return self.async_abort(reason="cannot_connect")
         self.settings = dict(self.config_entry.options)
@@ -44,12 +51,16 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
         self.profiles = dict(self.settings.get("profiles",{}))
         if user_input:
             self.action = user_input["action"]
+            if self.action == "manage_groups":
+                return await self.async_step_manage_receiver()
+            if self.action == "edit_profile":
+                return await self.async_step_edit_profile()
             if self.action == "profile":
                 return await self.async_step_profile()
             if self.action == "delete_profile":
                 return await self.async_step_delete_profile()
             return await self.async_step_receiver()
-        return self.async_show_form(step_id="init",data_schema=vol.Schema({vol.Required("action"):SelectSelector(SelectSelectorConfig(options=[{"value":"groups","label":"Configure receiver groups"},{"value":"profile","label":"Add or replace source profile"},{"value":"delete_profile","label":"Delete source profile"}]))}))
+        return self.async_show_form(step_id="init",data_schema=vol.Schema({vol.Required("action"):SelectSelector(SelectSelectorConfig(options=[{"value":"manage_groups","label":"Manage existing receiver groups"},{"value":"groups","label":"Configure receiver layout (replace groups)"},{"value":"edit_profile","label":"Edit source profile"},{"value":"profile","label":"Add or replace source profile"},{"value":"delete_profile","label":"Delete source profile"}]))}))
 
     async def async_step_receiver(self,user_input=None):
         from .identity import identity
@@ -99,7 +110,7 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
         if user_input:
             self.tx = user_input["transmitter"]
             return await self.async_step_profile_channels()
-        return self.async_show_form(step_id="profile",data_schema=vol.Schema({vol.Required("transmitter"):SelectSelector(SelectSelectorConfig(options=choices))}))
+        return self.async_show_form(step_id="profile",data_schema=vol.Schema({vol.Required("transmitter", **({"default":self.profiles[self.old_profile]["device"]} if getattr(self,"old_profile",None) and self.profiles[self.old_profile]["device"] in [c["value"] for c in choices] else {})):SelectSelector(SelectSelectorConfig(options=choices))}))
 
     async def async_step_profile_channels(self,user_input=None):
         from .identity import identity
@@ -110,12 +121,14 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
         if user_input:
             name=user_input["name"].strip()
             selected=[int(i) for i in user_input["tx"]]
-            if not name or name in ("Geen verbinding","Aangepast") or not selected or not set(selected)<=set(tx):
+            if not name or name in ("Geen verbinding","Aangepast") or not selected or not set(selected)<=set(tx) or (getattr(self,"old_profile",None) and name!=self.old_profile and name in self.profiles):
                 errors["base"]="invalid_group"
             else:
+                if getattr(self,"old_profile",None) and self.old_profile!=name:
+                    self.profiles.pop(self.old_profile,None)
                 self.profiles[name]={"device":self.tx,"channels":selected}
                 return self.save()
-        return self.async_show_form(step_id="profile_channels",data_schema=vol.Schema({vol.Required("name"):str,vol.Required("tx"):SelectSelector(SelectSelectorConfig(options=[{"value":str(i),"label":n} for i,n in tx.items()],multiple=True))}),errors=errors)
+        return self.async_show_form(step_id="profile_channels",data_schema=vol.Schema({vol.Required("name",default=getattr(self,"old_profile","")):str,vol.Required("tx",default=[str(i) for i in self.profiles.get(getattr(self,"old_profile",""),{}).get("channels",[]) if i in tx] if self.profiles.get(getattr(self,"old_profile",""),{}).get("device")==self.tx else []):SelectSelector(SelectSelectorConfig(options=[{"value":str(i),"label":n} for i,n in tx.items()],multiple=True))}),errors=errors)
 
     async def async_step_delete_profile(self,user_input=None):
         if not self.profiles: return self.async_abort(reason="no_devices")
@@ -123,6 +136,62 @@ class DanteOptionsFlow(config_entries.OptionsFlow):
             self.profiles.pop(user_input["name"],None)
             return self.save()
         return self.async_show_form(step_id="delete_profile",data_schema=vol.Schema({vol.Required("name"):vol.In(list(self.profiles))}))
+
+    async def async_step_manage_receiver(self,user_input=None):
+        from .identity import identity
+        from .api import channels
+        choices = [{"value":identity(d),"label":d["name"]} for d in self.devices.values() if channels(d,"receivers")]
+        if not choices: return self.async_abort(reason="no_devices")
+        if user_input:
+            self.receiver = user_input["receiver"]
+            self.rx = dict(channels(next(d for d in self.devices.values() if identity(d)==self.receiver),"receivers"))
+            self.pending = list(self.groups.get(self.receiver,[]))
+            return await self.async_step_manage_group()
+        return self.async_show_form(step_id="manage_receiver",data_schema=vol.Schema({vol.Required("receiver"):SelectSelector(SelectSelectorConfig(options=choices))}))
+
+    async def async_step_manage_group(self,user_input=None):
+        choices = [{"value":"__new__","label":"Add group"}]+[{"value":g["id"],"label":g["name"]+" ("+", ".join(self.rx.get(i,str(i)) for i in g["rx"])+")"} for g in self.pending]
+        if user_input:
+            self.selected_group = next((g for g in self.pending if g["id"]==user_input["group"]),None)
+            if self.selected_group and user_input["operation"]=="delete":
+                return await self.async_step_confirm_group_delete()
+            return await self.async_step_edit_group()
+        return self.async_show_form(step_id="manage_group",data_schema=vol.Schema({vol.Required("group"):SelectSelector(SelectSelectorConfig(options=choices)),vol.Required("operation",default="edit"):SelectSelector(SelectSelectorConfig(options=["edit","delete"]))}))
+
+    async def async_step_confirm_group_delete(self,user_input=None):
+        if user_input:
+            if not user_input["confirm"]: return await self.async_step_manage_group()
+            self.pending = [g for g in self.pending if g["id"]!=self.selected_group["id"]]
+            if self.pending: self.groups[self.receiver]=self.pending
+            else: self.groups.pop(self.receiver,None)
+            return self.save()
+        return self.async_show_form(step_id="confirm_group_delete",data_schema=vol.Schema({vol.Required("confirm",default=False):bool}))
+
+    async def async_step_edit_group(self,user_input=None):
+        old = self.selected_group or {}
+        others = [g for g in self.pending if g["id"]!=old.get("id")]
+        used = {i for g in others for i in g["rx"]}
+        remaining = {i:n for i,n in self.rx.items() if i not in used}
+        errors = {}
+        if user_input:
+            name = user_input["name"].strip()
+            rx = [int(i) for i in user_input["rx"]]
+            mode = user_input["mode"]
+            if not name or not rx or len(set(rx))!=len(rx) or not set(rx)<=set(remaining) or (mode=="stereo" and len(rx)!=2) or any(g["name"].casefold()==name.casefold() for g in others):
+                errors["base"]="invalid_group"
+            else:
+                group={"id":old.get("id") or uuid4().hex,"name":name,"rx":rx,"mode":mode}
+                self.groups[self.receiver]=[group if g["id"]==old.get("id") else g for g in self.pending] if old else self.pending+[group]
+                return self.save()
+        if not remaining: return self.async_abort(reason="no_devices")
+        return self.async_show_form(step_id="edit_group",data_schema=vol.Schema({vol.Required("name",default=old.get("name","")):str,vol.Required("rx",default=[str(i) for i in old.get("rx",[]) if i in remaining]):SelectSelector(SelectSelectorConfig(options=[{"value":str(i),"label":n} for i,n in remaining.items()],multiple=True)),vol.Required("mode",default=old.get("mode","mono")):SelectSelector(SelectSelectorConfig(options=["mono","stereo","multi"]))}),errors=errors)
+
+    async def async_step_edit_profile(self,user_input=None):
+        if not self.profiles: return self.async_abort(reason="no_devices")
+        if user_input:
+            self.old_profile = user_input["name"]
+            return await self.async_step_profile()
+        return self.async_show_form(step_id="edit_profile",data_schema=vol.Schema({vol.Required("name"):vol.In(list(self.profiles))}))
 
     def save(self):
         return self.async_create_entry(title="",data={**self.settings,"groups":self.groups,"profiles":self.profiles})
