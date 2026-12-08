@@ -164,7 +164,10 @@ class MeterLevel(MeterEntity,SensorEntity):
         return self.reading.get(self.kind)
     @property
     def extra_state_attributes(self):
-        return {"dante_direction":self.token[1],"dante_channel":self.token[2],"metering_mode":self.reading.get("mode"),"estimated":self.reading.get("mode")=="signal_presence"}
+        key,direction,index=self.token
+        device=next((d for d in (self.coordinator.devices.data or {}).values() if identity(d)==key),{})
+        channel_name=dict(channels(device,"receivers" if direction=="rx" else "transmitters")).get(index) if device else None
+        return {"dante_channel_name":channel_name,"dante_direction":self.token[1],"dante_channel":self.token[2],"metering_mode":self.reading.get("mode"),"estimated":self.reading.get("mode")=="signal_presence"}
 
 class MeterSignal(MeterEntity,BinarySensorEntity):
     _attr_icon="mdi:signal"
