@@ -22,6 +22,10 @@ class MeterCoordinator(DataUpdateCoordinator):
         self.client = "ha-"+entry.entry_id
         self.started = {}
         self.history = {}
+        self.debug = {}
+        self.attempted = {}
+        self.raw_cache = {}
+        self.api_error = None
         self.settings = entry.options.get("metering",{})
         self.lock = asyncio.Lock()
 
@@ -29,7 +33,10 @@ class MeterCoordinator(DataUpdateCoordinator):
         return {identity(d):d for d in (self.devices.data or {}).values() if identity(d) in self.settings.get("devices",[]) and d.get("online") is True}
 
     async def _change(self,action,name):
-        await self.api.request("POST","/metering/"+action,json={"device":name,"client_id":self.client})
+        response = await self.api.request("POST","/metering/"+action,json={"device":name,"client_id":self.client})
+        if not isinstance(response,dict) or response.get("success") is not True:
+            raise ValueError(f"Unexpected {action} response: {response}")
+        return response
 
     async def _async_update_data(self):
         async with self.lock:
@@ -37,7 +44,9 @@ class MeterCoordinator(DataUpdateCoordinator):
                 return await self.read_meters()
             except (aiohttp.ClientError,TimeoutError,ValueError) as err:
                 self.history.clear()
-                raise UpdateFailed(str(err)) from err
+                self.raw_cache = {}
+                self.api_error = str(err)
+                return {}
 
     async def read_meters(self):
         selected = self.selected() if self.devices.last_update_success else {}
@@ -50,18 +59,23 @@ class MeterCoordinator(DataUpdateCoordinator):
                 continue
             self.started.pop(name,None)
         for name in desired:
-            if now-self.started.get(name,-1000)>=30:
+            if now-self.attempted.get(name,-1000)>=30:
+                self.attempted[name]=now
                 try:
-                    await self._change("start",name)
-                except (aiohttp.ClientError,TimeoutError,ValueError):
-                    pass
-                self.started[name]=now
+                    response = await self._change("start",name)
+                    self.started[name]=now
+                    self.debug[name]={"start_response":response,"error":None}
+                except (aiohttp.ClientError,TimeoutError,ValueError) as err:
+                    self.debug[name]={"error":str(err)}
+                    _LOGGER.warning("Metering start failed for %s: %s",name,err)
         if not selected:
             self.history.clear()
             return {}
         cache = await self.api.request("GET","/metering/cache")
         if not isinstance(cache,dict):
             raise ValueError("Invalid metering cache")
+        self.raw_cache = cache
+        self.api_error = None
         result = {}
         for key,d in selected.items():
             sample = cache.get(d.get("server_name") or d["name"]) or cache.get(d["name"]) or cache.get(d["name"]+".local.")
@@ -96,7 +110,7 @@ class MeterCoordinator(DataUpdateCoordinator):
                     if not detailed or (level is None and now-peak_at>=3):
                         peak=None
                     self.history[token]={"last":last,"peak":peak,"peak_at":peak_at}
-                    result[token]={"level":level,"peak":peak,"signal":present,"clipping":state=="clipping" if detailed else None,"mode":sample.get("metering_source"),"state":state}
+                    result[token]={"raw":reading.get("raw"),"level":level,"peak":peak,"signal":present,"clipping":state=="clipping" if detailed else None,"mode":sample.get("metering_source"),"state":state}
         self.history={k:v for k,v in self.history.items() if k in result}
         return result
 
@@ -127,15 +141,18 @@ class MeterEntity(CoordinatorEntity):
         return (self.coordinator.data or {}).get(self.token,{})
     @property
     def available(self):
-        return super().available and self.reading.get(self.kind) is not None
+        return super().available and bool(self.reading)
 
 class MeterLevel(MeterEntity,SensorEntity):
     _attr_native_unit_of_measurement="dBFS"
     _attr_icon="mdi:audio-waveform"
-    _attr_entity_registry_enabled_default=False
+    _attr_entity_registry_enabled_default=True
     @property
     def native_value(self):
         return self.reading.get(self.kind)
+    @property
+    def extra_state_attributes(self):
+        return {"metering_mode":self.reading.get("mode")}
 
 class MeterSignal(MeterEntity,BinarySensorEntity):
     _attr_icon="mdi:signal"
@@ -152,6 +169,11 @@ def add_meters(entry,async_add_entities,binary):
         for d in (devices.data or {}).values():
             if identity(d) not in meter.settings.get("devices",[]):
                 continue
+            if not binary:
+                status=MeterStatus(meter,entry,d)
+                if status.unique_id not in known:
+                    known.add(status.unique_id)
+                    new.append(status)
             for direction,inventory in (("rx","receivers"),("tx","transmitters")):
                 for index,name in channels(d,inventory):
                     for kind in (("signal","clipping") if binary else ("level","peak")):
@@ -164,3 +186,30 @@ def add_meters(entry,async_add_entities,binary):
             async_add_entities(new)
     entry.async_on_unload(devices.async_add_listener(discover))
     discover()
+
+class MeterStatus(CoordinatorEntity,SensorEntity):
+    _attr_has_entity_name=True
+    _attr_entity_category=EntityCategory.DIAGNOSTIC
+    _attr_name="Metering mode"
+    def __init__(self,c,entry,d):
+        super().__init__(c)
+        self.key=identity(d)
+        self.info=DeviceInfo(**device_info(entry.entry_id,d))
+        self._attr_unique_id=entry.entry_id+"_"+self.key+"_meter_status"
+    @property
+    def device_info(self):
+        return self.info
+    @property
+    def sample(self):
+        d=next((d for d in (self.coordinator.devices.data or {}).values() if identity(d)==self.key),{})
+        name=d.get("name","")
+        server=d.get("server_name") or name
+        return self.coordinator.raw_cache.get(server) or self.coordinator.raw_cache.get(name) or self.coordinator.raw_cache.get(name+".local.") or {}
+    @property
+    def native_value(self):
+        return self.sample.get("metering_source") or ("API error" if self.coordinator.api_error else "No data")
+    @property
+    def extra_state_attributes(self):
+        d=next((d for d in (self.coordinator.devices.data or {}).values() if identity(d)==self.key),{})
+        name=d.get("server_name") or d.get("name")
+        return {"start":self.coordinator.debug.get(name),"api_error":self.coordinator.api_error,"stream_requested":name in self.coordinator.started,"last_sample":self.sample.get("observed_at")}
