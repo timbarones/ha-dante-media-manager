@@ -16,5 +16,59 @@
     "abort": {
       "already_configured": "Already configured"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Dante configuration",
+        "data": {
+          "action": "Action"
+        }
+      },
+      "receiver": {
+        "title": "Receiver configuration",
+        "data": {
+          "receiver": "Receiver",
+          "mode": "Player layout"
+        }
+      },
+      "group": {
+        "title": "Add channel group",
+        "description": "Channels are mapped in selected order. Unassigned channels are left untouched.",
+        "data": {
+          "name": "Group name",
+          "rx": "RX channels",
+          "mode": "Group mode",
+          "more": "Add another group"
+        }
+      },
+      "profile": {
+        "title": "Source profile",
+        "data": {
+          "transmitter": "Transmitter"
+        }
+      },
+      "profile_channels": {
+        "title": "Source channels",
+        "description": "Select channels in mapping order (left then right for stereo). Use the same name to replace a profile.",
+        "data": {
+          "name": "Source name",
+          "tx": "TX channels"
+        }
+      },
+      "delete_profile": {
+        "title": "Delete source profile",
+        "data": {
+          "name": "Source name"
+        }
+      }
+    },
+    "error": {
+      "invalid_group": "Invalid name or channel selection"
+    },
+    "abort": {
+      "cannot_connect": "Cannot connect to NetAudio",
+      "no_devices": "No matching devices or profiles"
+    }
   }
 }
