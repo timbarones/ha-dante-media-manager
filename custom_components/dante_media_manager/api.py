@@ -10,6 +10,9 @@ class NetAudio:
 
     async def request(self, method, path, **kwargs):
         async with self.session.request(method, self.url + path, ssl=self.verify_ssl, timeout=aiohttp.ClientTimeout(total=10), **kwargs) as response:
+            if response.status >= 400 and path.startswith('/metering/'):
+                detail = (await response.text())[:2048]
+                raise aiohttp.ClientResponseError(response.request_info,response.history,status=response.status,message=detail or response.reason,headers=response.headers)
             response.raise_for_status()
             return await response.json(content_type=None)
 
