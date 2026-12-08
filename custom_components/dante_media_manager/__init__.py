@@ -1,3 +1,5 @@
+from pathlib import Path
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
 from .coordinator import setup_coordinator
 from .metering import MeterCoordinator
@@ -5,6 +7,9 @@ from .metering import MeterCoordinator
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SENSOR, Platform.BINARY_SENSOR]
 
 async def async_setup_entry(hass, entry):
+    if not hass.data.get("dante_media_manager_card_registered"):
+        await hass.http.async_register_static_paths([StaticPathConfig("/dante_media_manager/dante-mushroom-card.js",str(Path(__file__).parent / "www" / "dante-mushroom-card.js"),False)])
+        hass.data["dante_media_manager_card_registered"] = True
     entry.runtime_data = await setup_coordinator(hass,entry)
     coordinator, api = entry.runtime_data
     coordinator.meter = MeterCoordinator(hass,entry,coordinator,api)
