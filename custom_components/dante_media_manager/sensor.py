@@ -1,3 +1,4 @@
+from .metering import add_meters
 from homeassistant.components.sensor import SensorEntity
 from .diagnostic import DanteDiagnostic, discover_entities
 from .api import channels, routes
@@ -89,3 +90,4 @@ def factory(c,e,d):
 
 async def async_setup_entry(hass, entry, async_add_entities):
     discover_entities(entry,async_add_entities,factory)
+    add_meters(entry,async_add_entities,False)
