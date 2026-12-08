@@ -2,15 +2,16 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect Node-RED",
+        "title": "Connect NetAudio",
+        "description": "Use the NetAudio HTTPS API. Disable certificate verification only for a trusted local self-signed endpoint.",
         "data": {
-          "url": "Node-RED bridge URL",
-          "token": "Bridge token"
+          "url": "NetAudio API URL",
+          "verify_ssl": "Verify TLS certificate"
         }
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to Node-RED bridge"
+      "cannot_connect": "Cannot connect to NetAudio"
     },
     "abort": {
       "already_configured": "Already configured"
