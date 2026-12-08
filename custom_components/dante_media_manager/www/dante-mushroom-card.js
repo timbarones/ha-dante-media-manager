@@ -4,7 +4,7 @@ class DanteMushroomCard extends HTMLElement {
     this.config=config; this.render();
   }
   set hass(hass) { this._hass=hass; this.render(); }
-  getCardSize(){return 2+Math.ceil((this.config?.channels.length||2)/2);}
+  getCardSize(){return 2+Math.ceil((this.config?.channels?.length||2)/2);}
   connectedCallback(){this.render();}
   render(){
     if(!this.config||!this._hass)return;
@@ -72,7 +72,7 @@ class DanteMushroomEditor extends HTMLElement {
       return {name:(e.original_name||e.name||e.entity_id).replace(/^(RX|TX) /i,"").replace(/ level$/i,""),level:e.entity_id,...Object.fromEntries(["peak","signal","clipping"].map(k=>[k,find(k)]).filter(x=>x[1]))};
     });
     const d=this.devices.find(x=>x.id===device);
-    this.emit({device_id:device,group,entity:player?.entity_id||"",name:player?states[player.entity_id]?.attributes?.friendly_name||d?.name:d?.name_by_user||d?.name||"Dante",connectivity:es.find(e=>e.entity_id.startsWith("binary_sensor.")&&e.unique_id?.endsWith("_connectivity"))?.entity_id||"",channels,show_source:!!player});
+    this.emit({device_id:device,group,entity:player?.entity_id||"",name:player?states[player.entity_id]?.attributes?.friendly_name||d?.name:d?.name_by_user||d?.name||"Dante",connectivity:es.find(e=>e.entity_id.startsWith("binary_sensor.")&&(e.unique_id?.endsWith("_online")||e.unique_id?.endsWith("_connectivity")))?.entity_id||"",channels,show_source:!!player});
   }
   draw(){
     if(!this.config||!this._hass)return;
@@ -91,7 +91,7 @@ class DanteMushroomEditor extends HTMLElement {
     '<label>'+t("Weergave","Orientation")+'</label><select id="orientation">'+opts([["horizontal",t("Horizontaal","Horizontal")],["vertical",t("Verticaal","Vertical")]],c.orientation||"horizontal")+'</select>'+
     toggles.map(([k,l])=>'<label class="toggle"><input type="checkbox" id="'+k+'" '+((k==="compact"?c[k]===true:c[k]!==false)?"checked":"")+'>'+esc(l)+'</label>').join("")+
     '<label>Min (dBFS)</label><input type="number" id="min" value="'+(c.min??-90)+'"><label>Max (dBFS)</label><input type="number" id="max" value="'+(c.max??0)+'">';
-    root.querySelector("#device").onchange=e=>{if(e.target.value)this.choose(e.target.value,"");};
+    root.querySelector("#device").onchange=e=>{if(e.target.value){const es=this.entities.filter(x=>x.device_id===e.target.value);this.choose(e.target.value,es.find(x=>x.entity_id.startsWith("media_player.")&&!x.disabled_by)?.entity_id||(es.some(x=>x.unique_id?.includes("_meter_rx_"))?"rx":"tx"));}};
     root.querySelector("#group").onchange=e=>{if(this.device&&e.target.value)this.choose(this.device,e.target.value);};
     for(const k of ["name","icon","orientation"])root.querySelector("#"+k).onchange=e=>this.emit({[k]:e.target.value});
     for(const [k] of toggles)root.querySelector("#"+k).onchange=e=>this.emit({[k]:e.target.checked});
