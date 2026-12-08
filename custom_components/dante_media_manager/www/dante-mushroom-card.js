@@ -81,21 +81,50 @@ class DanteMushroomEditor extends HTMLElement {
     const esc=v=>String(v??"").replace(/[&<>"']/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[x]));
     const es=(this.entities||[]).filter(e=>e.device_id===this.device);
     const groups=[["rx",t("Alle RX-kanalen","All RX channels")],["tx",t("Alle TX-kanalen","All TX channels")],...es.filter(e=>e.entity_id.startsWith("media_player.")&&!e.disabled_by).map(e=>[e.entity_id,this._hass.states[e.entity_id]?.attributes?.friendly_name||e.entity_id])];
-    const opts=(arr,v)=>arr.map(([k,l])=>'<option value="'+esc(k)+'" '+(k===v?"selected":"")+'>'+esc(l)+'</option>').join("");
-    const toggles=[["show_source",t("Bronselectie","Source selection")],["show_peak","Peak hold"],["show_value","dBFS"],["show_online","Online"],["show_signal",t("Signaalindicatie","Signal indicator")],["auto_colors",t("Automatische kleuren","Automatic colors")],["compact",t("Compact","Compact")]];
-    root.innerHTML='<style>:host{display:block}label{display:block;margin:12px 0 4px}select,input:not([type=checkbox]){width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--divider-color);border-radius:8px;background:var(--card-background-color);color:var(--primary-text-color)}.toggle{display:flex;align-items:center;gap:8px;margin:12px 0}.note{color:var(--secondary-text-color);font-size:12px}</style>'+
-    '<label>'+t("Apparaat","Device")+'</label><select id="device">'+opts([["",t("Kies apparaat","Select device")],...(this.devices||[]).map(d=>[d.id,d.name_by_user||d.name])],this.device)+'</select>'+
-    '<label>'+t("Kanaalgroep","Channel group")+'</label><select id="group">'+opts([["",t("Kies groep","Select group")],...groups],c.group||c.entity||"")+'</select>'+
-    '<div class="note">'+esc(this.error||(!this.entities?t("Apparaten laden…","Loading devices…"):(c.channels||[]).length+" "+t("kanalen gekoppeld","channels linked")))+'</div>'+
-    '<label>'+t("Naam","Name")+'</label><input id="name" value="'+esc(c.name||"")+'"><label>Icon</label><input id="icon" value="'+esc(c.icon||"")+'">'+
-    '<label>'+t("Weergave","Orientation")+'</label><select id="orientation">'+opts([["horizontal",t("Horizontaal","Horizontal")],["vertical",t("Verticaal","Vertical")]],c.orientation||"horizontal")+'</select>'+
-    toggles.map(([k,l])=>'<label class="toggle"><input type="checkbox" id="'+k+'" '+((k==="compact"?c[k]===true:c[k]!==false)?"checked":"")+'>'+esc(l)+'</label>').join("")+
-    '<label>Min (dBFS)</label><input type="number" id="min" value="'+(c.min??-90)+'"><label>Max (dBFS)</label><input type="number" id="max" value="'+(c.max??0)+'">';
-    root.querySelector("#device").onchange=e=>{if(e.target.value){const es=this.entities.filter(x=>x.device_id===e.target.value);this.choose(e.target.value,es.find(x=>x.entity_id.startsWith("media_player.")&&!x.disabled_by)?.entity_id||(es.some(x=>x.unique_id?.includes("_meter_rx_"))?"rx":"tx"));}};
-    root.querySelector("#group").onchange=e=>{if(this.device&&e.target.value)this.choose(this.device,e.target.value);};
-    for(const k of ["name","icon","orientation"])root.querySelector("#"+k).onchange=e=>this.emit({[k]:e.target.value});
-    for(const [k] of toggles)root.querySelector("#"+k).onchange=e=>this.emit({[k]:e.target.checked});
-    for(const k of ["min","max"])root.querySelector("#"+k).onchange=e=>{const v=Number(e.target.value);if(Number.isFinite(v)&&(k==="min"?v<(c.max??0):v>(c.min??-90)))this.emit({[k]:v});else this.draw();};
+    const toggles=[["show_source",t("Bronselectie","Source selection")],["show_peak","Peak hold"],["show_value","dBFS"],["show_online",t("Online-status","Online status")],["show_signal",t("Signaalindicatie","Signal indicator")],["auto_colors",t("Automatische kleuren","Automatic colors")],["compact",t("Compacte weergave","Compact layout")]];
+    this.expanded=this.expanded||new Set(["appearance"]);
+    root.innerHTML='<style>:host{display:block;font-size:14px;color:var(--primary-text-color)}.fields{display:grid;gap:16px}ha-selector{display:block;width:100%;min-height:56px}details{border:1px solid var(--divider-color);border-radius:12px;overflow:hidden}summary{cursor:pointer;min-height:64px;box-sizing:border-box;padding:16px;display:flex;align-items:center;gap:12px;list-style:none}summary::-webkit-details-marker{display:none}summary .heading{flex:1;font-weight:500}summary small{display:block;font-weight:400;color:var(--secondary-text-color);margin-top:4px}details[open] .chevron{transform:rotate(180deg)}.section{padding:0 16px 16px;display:grid;gap:16px}.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}.note{font-size:13px;color:var(--secondary-text-color);display:flex;align-items:center;gap:8px}.note.ready{color:var(--success-color,#43a047)}.range{display:grid;grid-template-columns:1fr 1fr;gap:12px}</style><div class="fields"></div>';
+    const fields=root.querySelector(".fields");
+    const selector=(parent,label,definition,value,change)=>{
+      const el=document.createElement("ha-selector");
+      el.hass=this._hass;el.selector=definition;el.label=label;el.value=value;
+      el.addEventListener("value-changed",e=>{e.stopPropagation();change(e.detail.value);});
+      parent.append(el);return el;
+    };
+    const select=(parent,label,options,value,change,mode="dropdown")=>selector(parent,label,{select:{options:options.map(([value,label])=>({value,label})),mode}},value,change);
+    const deviceOptions=(this.devices||[]).map(d=>[d.id,d.name_by_user||d.name||d.id]);
+    // A native HA select is intentionally restricted to Dante registry devices.
+    select(fields,t("Apparaat","Device"),deviceOptions,this.device,v=>{
+      if(!v||v===this.device)return;
+      const list=this.entities.filter(x=>x.device_id===v);
+      this.choose(v,list.find(x=>x.entity_id.startsWith("media_player.")&&!x.disabled_by)?.entity_id||(list.some(x=>x.unique_id?.includes("_meter_rx_"))?"rx":"tx"));
+    });
+    select(fields,t("Kanaalgroep","Channel group"),this.device?groups:[],c.group||c.entity||"",v=>{if(this.device&&v&&v!==(c.group||c.entity))this.choose(this.device,v);});
+    const note=document.createElement("div");note.className="note"+(c.channels?.length?" ready":"");
+    const ni=document.createElement("ha-icon");ni.icon=c.channels?.length?"mdi:check-circle-outline":"mdi:information-outline";note.append(ni,document.createTextNode(this.error||(!this.entities?t("Apparaten laden…","Loading devices…"):(c.channels||[]).length+" "+t("kanalen gekoppeld","channels linked"))));fields.append(note);
+    const section=(id,title,desc,icon)=>{
+      const d=document.createElement("details");d.open=this.expanded.has(id);
+      const summary=document.createElement("summary");summary.innerHTML='<ha-icon icon="'+icon+'"></ha-icon><span class="heading">'+esc(title)+'<small>'+esc(desc)+'</small></span><ha-icon class="chevron" icon="mdi:chevron-down"></ha-icon>';
+      d.append(summary);const body=document.createElement("div");body.className="section";d.append(body);fields.append(d);
+      d.addEventListener("toggle",()=>{if(d.open)this.expanded.add(id);else this.expanded.delete(id);});return body;
+    };
+    const appearance=section("appearance",t("Uiterlijk","Appearance"),t("Naam, icoon en oriëntatie","Name, icon and orientation"),"mdi:palette-outline");
+    selector(appearance,t("Naam","Name"),{text:{}},c.name||"",v=>{if(v!==c.name)this.emit({name:v||""});});
+    selector(appearance,t("Icoon","Icon"),{icon:{}},c.icon||"",v=>{if(v!==c.icon)this.emit({icon:v||""});});
+    select(appearance,t("Weergave","Orientation"),[["horizontal",t("Horizontaal","Horizontal")],["vertical",t("Verticaal","Vertical")]],c.orientation||"horizontal",v=>{if(v&&v!==(c.orientation||"horizontal"))this.emit({orientation:v});},"list");
+    const toggle=(parent,k)=>{
+      const label=toggles.find(x=>x[0]===k)[1],row=document.createElement("label");row.className="toggle";
+      const sw=document.createElement("ha-switch");sw.checked=k==="compact"?c[k]===true:c[k]!==false;sw.setAttribute("aria-label",label);
+      sw.addEventListener("change",()=>{if(sw.checked!==(k==="compact"?c[k]===true:c[k]!==false))this.emit({[k]:sw.checked});});
+      row.append(document.createTextNode(label),sw);parent.append(row);
+    };
+    toggle(appearance,"compact");
+    const meters=section("meters",t("Audiometers","Audio meters"),t("Peak hold, dBFS, kleuren en bereik","Peak hold, dBFS, colors and range"),"mdi:audio-waveform");
+    for(const k of ["show_peak","show_value","auto_colors"])toggle(meters,k);
+    const range=document.createElement("div");range.className="range";meters.append(range);
+    for(const k of ["min","max"])selector(range,k==="min"?"Min (dBFS)":"Max (dBFS)",{number:{min:-120,max:0,step:1,mode:"box"}},c[k]??(k==="min"?-90:0),v=>{if(v===undefined||v===null||v==="")return;const n=Number(v);if(Number.isFinite(n)&&(k==="min"?n<(c.max??0):n>(c.min??-90))&&n!==(c[k]??(k==="min"?-90:0)))this.emit({[k]:n});});
+    const controls=section("controls",t("Bediening en status","Controls and status"),t("Bronselectie, online- en signaalstatus","Source selection, online and signal status"),"mdi:tune");
+    for(const k of ["show_source","show_online","show_signal"])toggle(controls,k);
   }
 }
 if(!customElements.get("dante-mushroom-card-editor"))customElements.define("dante-mushroom-card-editor",DanteMushroomEditor);
