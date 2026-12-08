@@ -75,7 +75,7 @@ window.customCards=window.customCards||[];
 if(!window.customCards.some(c=>c.type==="dante-mushroom-card"))window.customCards.push({type:"dante-mushroom-card",name:"Dante Mushroom Card",description:"Read-only Dante audio meters and receiver source selection",preview:false});
 
 class DanteMushroomEditor extends HTMLElement {
-  setConfig(c){this.config={...c};this.draw();}
+  setConfig(c){const same=JSON.stringify(this.config)===JSON.stringify(c);this.config={...c};if(!same&&!this.committing&&!this.shadowRoot?.activeElement?.selector?.text)this.draw();}
   set hass(h){this._hass=h;if(!this.loaded)this.load();}
   connectedCallback(){this.draw();}
   async load(){
@@ -87,7 +87,7 @@ class DanteMushroomEditor extends HTMLElement {
     }catch(e){this.error=String(e);}
     this.draw();
   }
-  emit(p){this.config={...this.config,...p};this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:this.config},bubbles:true,composed:true}));this.draw();}
+  emit(p,redraw=true){this.config={...this.config,...p};this.committing=true;try{this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:this.config},bubbles:true,composed:true}));}finally{this.committing=false;}if(redraw&&!this.textCommit)this.draw();}
   get device(){return this.config.device_id||this.entities?.find(e=>e.entity_id===this.config.entity||e.entity_id===this.config.channels?.[0]?.level)?.device_id||"";}
   choose(device,group){
     const es=(this.entities||[]).filter(e=>e.device_id===device);
@@ -118,7 +118,13 @@ class DanteMushroomEditor extends HTMLElement {
     const selector=(parent,label,definition,value,change)=>{
       const el=document.createElement("ha-selector");
       el.hass=this._hass;el.selector=definition;el.label=label;el.value=value;
-      el.addEventListener("value-changed",e=>{e.stopPropagation();change(e.detail.value);});
+      if(definition.text){
+        // Keep the native input mounted while typing, including config echoes from HA.
+        el.addEventListener("value-changed",e=>{e.stopPropagation();this.textCommit=true;try{change(e.detail.value);}finally{this.textCommit=false;}});
+        for(const event of ["keydown","keyup","keypress"])el.addEventListener(event,e=>e.stopPropagation());
+      }else{
+        el.addEventListener("value-changed",e=>{e.stopPropagation();change(e.detail.value);});
+      }
       parent.append(el);return el;
     };
     const select=(parent,label,options,value,change,mode="dropdown")=>selector(parent,label,{select:{options:options.map(([value,label])=>({value,label})),mode}},value,change);
