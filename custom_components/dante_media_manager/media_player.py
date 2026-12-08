@@ -103,7 +103,7 @@ class DantePlayer(CoordinatorEntity, MediaPlayerEntity):
     @property
     def extra_state_attributes(self):
         current = routes(self.device)
-        return {"dante_name":self._name,"ip_address":self.device.get("ipv4"),"mac_address":self.device.get("mac_address") or self.device.get("mac"),"routing": {name: " – ".join(map(str,current[i])) if i in current else "Geen verbinding" for i,name in self.rx_channels(self.device)}}
+        return {"dante_rx_indices":[i for i,_ in self.rx_channels(self.device)],"dante_name":self._name,"ip_address":self.device.get("ipv4"),"mac_address":self.device.get("mac_address") or self.device.get("mac"),"routing": {name: " – ".join(map(str,current[i])) if i in current else "Geen verbinding" for i,name in self.rx_channels(self.device)}}
     async def async_select_source(self, source):
         async with self._api.lock:
             completed = []
