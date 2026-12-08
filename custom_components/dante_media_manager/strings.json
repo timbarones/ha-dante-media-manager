@@ -61,6 +61,41 @@
         "data": {
           "name": "Source name"
         }
+      },
+      "manage_receiver": {
+        "title": "Manage receiver groups",
+        "data": {
+          "receiver": "Receiver"
+        }
+      },
+      "manage_group": {
+        "title": "Existing receiver groups",
+        "data": {
+          "group": "Group",
+          "operation": "Action"
+        }
+      },
+      "confirm_group_delete": {
+        "title": "Delete receiver group",
+        "description": "This removes the player configuration, not the Dante subscriptions. Removing the last group restores the whole-device player.",
+        "data": {
+          "confirm": "Confirm deletion"
+        }
+      },
+      "edit_group": {
+        "title": "Edit receiver group",
+        "description": "Existing group identity is retained. Changes do not modify Dante subscriptions.",
+        "data": {
+          "name": "Group name",
+          "rx": "RX channels",
+          "mode": "Group mode"
+        }
+      },
+      "edit_profile": {
+        "title": "Edit source profile",
+        "data": {
+          "name": "Existing source"
+        }
       }
     },
     "error": {
