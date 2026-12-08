@@ -93,7 +93,7 @@ class MeterCoordinator(DataUpdateCoordinator):
                     peak_at=old.get("peak_at",now)
                     if level is not None and (peak is None or level>=peak or now-peak_at>=3):
                         peak,peak_at=level,now
-                    if not detailed:
+                    if not detailed or (level is None and now-peak_at>=3):
                         peak=None
                     self.history[token]={"last":last,"peak":peak,"peak_at":peak_at}
                     result[token]={"level":level,"peak":peak,"signal":present,"clipping":state=="clipping" if detailed else None,"mode":sample.get("metering_source"),"state":state}
