@@ -17,27 +17,10 @@ from .profiles import group_sources
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    api = NetAudio(async_get_clientsession(hass),entry.data["url"],entry.data.get("verify_ssl",True))
-    async def update():
-        try:
-            fresh = await api.devices()
-            for name,d in remembered.items():
-                if name not in fresh and not any(identity(x)==identity(d) for x in fresh.values()):
-                    fresh[name] = {**d,'online':False}
-            changed = fresh != remembered
-            remembered.clear()
-            remembered.update(fresh)
-            if changed:
-                store.async_delay_save(lambda: dict(remembered), 10)
-            return fresh
-        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-            raise UpdateFailed(str(err)) from err
-    coordinator = DataUpdateCoordinator(hass,_LOGGER,name="Dante Media Manager",config_entry=entry,update_method=update,update_interval=timedelta(seconds=5))
+    coordinator, api = entry.runtime_data
     known = set()
     groups = entry.options.get('groups',{})
     profiles = entry.options.get('profiles',{})
-    store = Store(hass, 1, 'dante_media_manager.'+entry.entry_id)
-    remembered = await store.async_load() or {}
     registry = dr.async_get(hass)
     entities = er.async_get(hass)
     def discover():
@@ -66,7 +49,6 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 else:
                     new.append(DantePlayer(coordinator,entry.entry_id,key,api,d,None,profiles))
         if new: async_add_entities(new)
-    await coordinator.async_config_entry_first_refresh()
     entry.async_on_unload(coordinator.async_add_listener(discover))
     discover()
 
