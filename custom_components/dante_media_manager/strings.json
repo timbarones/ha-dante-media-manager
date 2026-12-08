@@ -96,6 +96,15 @@
         "data": {
           "name": "Existing source"
         }
+      },
+      "metering": {
+        "title": "Audio metering",
+        "description": "Select devices to monitor. Level and peak sensors are disabled by default; enable them individually if needed.",
+        "data": {
+          "devices": "Metering devices",
+          "threshold": "Signal threshold (dBFS)",
+          "delay": "Signal loss delay (seconds)"
+        }
       }
     },
     "error": {
